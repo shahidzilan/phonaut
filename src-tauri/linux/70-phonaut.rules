@@ -1,0 +1,4 @@
+# Lets whoever is signed in at this computer read its keyboards, for the dictation key,
+# and add a virtual one, for pasting. Has to come before 73-seat-late.rules.
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_KEYBOARD}=="1", TAG+="uaccess"
+SUBSYSTEM=="misc", KERNEL=="uinput", TAG+="uaccess", OPTIONS+="static_node=uinput"

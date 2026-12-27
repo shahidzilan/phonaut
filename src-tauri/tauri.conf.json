@@ -1,0 +1,75 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Phonaut",
+  "version": "0.1.0",
+  "identifier": "com.phonaut.desktop",
+  "build": {
+    "frontendDist": "../ui"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "macOSPrivateApi": true,
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis",
+      "app",
+      "dmg",
+      "deb",
+      "rpm"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "resources": {
+      "models/cohere-transcribe-2.0-nano-Q4_K_M.gguf": "models/cohere-transcribe-2.0-nano-Q4_K_M.gguf",
+      "licenses.txt": "licenses.txt"
+    },
+    "publisher": "Phonaut",
+    "category": "Productivity",
+    "shortDescription": "Hold a key, talk, and your words are typed",
+    "longDescription": "Phonaut turns speech into typed text in any program. It runs entirely on your computer, without a server or an account.",
+    "windows": {
+      "nsis": {
+        "installerIcon": "icons/icon.ico",
+        "sidebarImage": "icons/installer-side.bmp",
+        "headerImage": "icons/installer-top.bmp",
+        "compression": "none"
+      }
+    },
+    "macOS": {
+      "minimumSystemVersion": "12.0",
+      "signingIdentity": "-",
+      "entitlements": "mac/Entitlements.plist"
+    },
+    "linux": {
+      "deb": {
+        "depends": [
+          "libasound2"
+        ],
+        "files": {
+          "/usr/lib/udev/rules.d/70-phonaut.rules": "linux/70-phonaut.rules"
+        },
+        "postInstallScript": "linux/after-install.sh"
+      },
+      "rpm": {
+        "depends": [
+          "libasound.so.2()(64bit)"
+        ],
+        "files": {
+          "/usr/lib/udev/rules.d/70-phonaut.rules": "linux/70-phonaut.rules"
+        },
+        "postInstallScript": "linux/after-install.sh"
+      }
+    }
+  }
+}

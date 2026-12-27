@@ -1,0 +1,9 @@
+# The speech engine tunes itself to the build machine by default, which would
+# crash on older processors. Any PC with AVX2 (2013 onwards) runs these builds.
+[env]
+TRANSCRIBE_CMAKE_ARGS = "-DGGML_NATIVE=OFF -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_BMI2=ON"
+
+# The sound library mentions two functions that only macOS 14.2 and newer have. Without
+# this, the app would not start on older ones.
+[target.'cfg(target_os = "macos")']
+rustflags = ["-C", "link-arg=-Wl,-weak_framework,CoreAudio"]

@@ -1,0 +1,180 @@
+//! What can be told from loudness alone: how high to draw the line, whether anyone
+//! spoke, and where a long dictation can be cut in two.
+
+pub const RATE: usize = 16_000;
+pub const CHUNK: usize = 480; // 30 ms
+const PER_SECOND: usize = RATE / CHUNK;
+
+/// Follows the room's noise and the speaker's volume, so that a quiet laptop
+/// microphone and a loud headset draw the same line.
+#[derive(Default)]
+pub struct Meter {
+    range: Option<(f32, f32)>, // the room's noise and the loudest voice, in dB
+}
+
+impl Meter {
+    /// The chunk's level from 0 to 99, and whether it sounds like a voice.
+    pub fn hear(&mut self, chunk: &[f32]) -> (u8, bool) {
+        let power = chunk.iter().map(|s| s * s).sum::<f32>() / chunk.len().max(1) as f32;
+        let db = (10.0 * (power + 1e-9).log10()).clamp(-80.0, 0.0);
+        // The first moment is usually the room, but someone may already be talking.
+        let (floor, peak) = self.range.unwrap_or((db.clamp(-60.0, -40.0), db));
+        let floor = if db < floor { db } else { (floor + 0.03).min(-30.0) };
+        let peak = if db > peak { db } else { peak - 0.02 };
+        self.range = Some((floor, peak));
+        let above = db - floor;
+        let level = ((above - 5.0) / (peak - floor - 5.0).max(20.0)).clamp(0.0, 1.0);
+        ((level.powf(1.3) * 99.0).round() as u8, above > 9.0 && db > -60.0)
+    }
+}
+
+/// One dictation's sound as it comes in.
+#[derive(Default)]
+pub struct Take {
+    meter: Meter,
+    sound: Vec<f32>,
+    voiced: Vec<bool>, // one for each chunk in `sound`
+    pub levels: Vec<u8>,
+}
+
+/// Longest stretch the model gets at once. It reads up to 35 s in one go.
+const LONGEST: usize = 34 * PER_SECOND;
+const SHORTEST: usize = 18 * PER_SECOND;
+const MARGIN: usize = 10; // chunks of quiet kept around speech
+
+impl Take {
+    pub fn hear(&mut self, chunk: &[f32]) -> u8 {
+        let (level, voiced) = self.meter.hear(chunk);
+        self.sound.extend_from_slice(chunk);
+        self.voiced.push(voiced);
+        self.levels.push(level);
+        level
+    }
+
+    /// Once enough has come in, everything up to the longest pause, so that long
+    /// dictations are written down while the person is still talking.
+    pub fn full_part(&mut self) -> Option<Vec<f32>> {
+        (self.voiced.len() >= LONGEST).then(|| self.cut(longest_pause(&self.voiced, SHORTEST))).flatten()
+    }
+
+    /// Whatever is left when the dictation ends.
+    pub fn last_part(&mut self) -> Option<Vec<f32>> {
+        self.cut(self.voiced.len())
+    }
+
+    /// Takes the first chunks off, without the quiet at either end. None if nobody spoke.
+    fn cut(&mut self, chunks: usize) -> Option<Vec<f32>> {
+        let sound: Vec<f32> = self.sound.drain(..(chunks * CHUNK).min(self.sound.len())).collect();
+        let voiced: Vec<bool> = self.voiced.drain(..chunks).collect();
+        // A single click can sound like a voice for a moment. Words take longer.
+        if voiced.iter().filter(|v| **v).count() < 4 {
+            return None;
+        }
+        let first = voiced.iter().position(|v| *v)?.saturating_sub(MARGIN);
+        let last = voiced.iter().rposition(|v| *v)? + 1 + MARGIN;
+        let mut part = sound[(first * CHUNK).min(sound.len())..(last * CHUNK).min(sound.len())].to_vec();
+        part.resize(part.len().max(RATE), 0.0); // the model wants at least a second
+        Some(part)
+    }
+
+    /// The levels kept with a dictation: the loudest of every three, as one letter each.
+    pub fn trace(&self) -> String {
+        self.levels.chunks(3).map(|c| char::from(b'0' + (*c.iter().max().unwrap() as u32 * 63 / 99) as u8)).collect()
+    }
+}
+
+/// The middle of the longest quiet stretch after `from`.
+fn longest_pause(voiced: &[bool], from: usize) -> usize {
+    let (mut best, mut start) = ((0, voiced.len()), from);
+    for i in from..=voiced.len() {
+        if i == voiced.len() || voiced[i] {
+            if i - start > best.0 {
+                best = (i - start, start + (i - start) / 2);
+            }
+            start = i + 1;
+        }
+    }
+    best.1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A chunk of sound at a loudness, in dB.
+    fn chunk(db: f32) -> Vec<f32> {
+        let amplitude = 10f32.powf(db / 20.0) * std::f32::consts::SQRT_2;
+        (0..CHUNK).map(|i| amplitude * (i as f32 * 0.35).sin()).collect()
+    }
+
+    fn hear(take: &mut Take, db: f32, chunks: usize) {
+        (0..chunks).for_each(|_| { take.hear(&chunk(db)); });
+    }
+
+    #[test]
+    fn quiet_and_loud_microphones_draw_the_same_line() {
+        for (room, voice) in [(-70.0, -44.0), (-55.0, -28.0), (-42.0, -14.0)] {
+            let mut meter = Meter::default();
+            (0..20).for_each(|_| { meter.hear(&chunk(room)); });
+            let (level, voiced) = meter.hear(&chunk(voice));
+            assert!(voiced && level > 60, "voice at {voice}: {level}");
+            let (level, voiced) = meter.hear(&chunk(room));
+            assert!(!voiced && level < 10, "room at {room}: {level}");
+            // Already talking when the microphone opens.
+            assert!(Meter::default().hear(&chunk(voice.max(-30.0))).1);
+        }
+    }
+
+    #[test]
+    fn silence_and_clicks_are_not_speech() {
+        for db in [-80.0, -60.0, -45.0] {
+            let mut take = Take::default();
+            hear(&mut take, db, 100);
+            assert_eq!(take.last_part(), None, "{db}");
+        }
+        let mut take = Take::default();
+        hear(&mut take, -60.0, 30);
+        hear(&mut take, -20.0, 2);
+        hear(&mut take, -60.0, 30);
+        assert_eq!(take.last_part(), None);
+    }
+
+    #[test]
+    fn quiet_ends_are_trimmed_and_short_words_padded() {
+        let mut take = Take::default();
+        hear(&mut take, -60.0, 100);
+        hear(&mut take, -20.0, 60);
+        hear(&mut take, -60.0, 100);
+        assert_eq!(take.last_part().unwrap().len(), (60 + 2 * MARGIN) * CHUNK);
+        let mut take = Take::default();
+        hear(&mut take, -60.0, 2);
+        hear(&mut take, -20.0, 8);
+        assert_eq!(take.last_part().unwrap().len(), RATE);
+    }
+
+    #[test]
+    fn long_dictations_are_cut_at_the_longest_pause() {
+        let mut take = Take::default();
+        hear(&mut take, -60.0, 10);
+        hear(&mut take, -20.0, 700);
+        hear(&mut take, -60.0, 8); // a breath
+        hear(&mut take, -20.0, 200);
+        hear(&mut take, -60.0, 30); // a pause
+        assert_eq!(take.full_part(), None);
+        hear(&mut take, -20.0, LONGEST - 948);
+        let part = take.full_part().unwrap();
+        assert_eq!(part.len() / CHUNK, 10 + 700 + 8 + 200 + MARGIN);
+        let rest = take.last_part().unwrap();
+        assert_eq!(rest.len() / CHUNK, MARGIN + LONGEST - 948);
+        // Someone who never pauses is cut anyway.
+        let mut take = Take::default();
+        hear(&mut take, -20.0, LONGEST);
+        assert!(take.full_part().is_some());
+    }
+
+    #[test]
+    fn the_trace_is_one_letter_per_90_ms() {
+        let take = Take { levels: vec![0, 99, 0, 50, 10, 0, 0], ..Default::default() };
+        assert_eq!(take.trace(), "oO0"); // 63, 31 and 0 counted up from '0'
+    }
+}

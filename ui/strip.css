@@ -1,0 +1,29 @@
+@font-face { font-family: "Instrument Sans"; src: url(fonts/instrument-sans.woff2) format("woff2"); font-weight: 400 700; }
+
+/* A piece of the same soot-black paper as in the window. Always dark, because it lies
+   on top of other programs. */
+:root { --soot: #0f0f0e; --scratch: #ebe7dc; --scratch-2: #9d9a92; --lamp: #f2a23c; --ease: cubic-bezier(.22, 1, .36, 1); }
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; overflow: hidden; background: transparent; cursor: default; user-select: none; -webkit-user-select: none; }
+body { display: grid; place-items: center; font: 500 13px/20px "Instrument Sans", "Segoe UI", system-ui, sans-serif; color: var(--scratch); }
+
+#strip {
+  display: flex; align-items: center; height: 48px; padding: 0 16px 0 12px; border-radius: 12px;
+  background: var(--soot); border: 1px solid rgb(235 231 220 / .16); box-shadow: 0 4px 14px rgb(0 0 0 / .3); /* its window leaves 20px around it */
+  opacity: 0; transform: translateY(-8px); transition: opacity .16s, transform .24s var(--ease);
+}
+#strip.shown { opacity: 1; transform: none; }
+/* A quick tap is over before it would appear. */
+#strip.shown.late { transition-delay: .12s; }
+#line { width: 220px; height: 34px; }
+#time { min-width: 32px; text-align: right; color: var(--scratch-2); font-variant-numeric: tabular-nums; margin-left: 12px; }
+#buttons, #note { display: none; }
+.handsfree #line { width: 160px; }
+.handsfree #buttons { display: flex; gap: 4px; margin: 0 -8px 0 12px; }
+.noting > * { display: none; }
+.noting #note { display: block; padding: 0 4px 0 8px; }
+button { font: inherit; color: var(--scratch); background: none; border: 0; height: 32px; padding: 0 12px; border-radius: 8px; transition: background-color .15s; }
+button:hover { background: rgb(235 231 220 / .1); }
+#finish { background: var(--scratch); color: var(--soot); }
+#finish:hover { background: #fff; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
