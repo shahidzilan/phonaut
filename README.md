@@ -71,3 +71,7 @@ After changing a dependency, run `python scripts/licenses.py` to renew the notic
 [SayPill](https://github.com/universal-everything/saypill) and [Handy](https://github.com/cjpais/Handy) showed how good this can be. None of their code is in here, but Phonaut stands on the libraries that the Handy project publishes: [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp), [handy-keys](https://github.com/handy-computer/handy-keys) and [handy-recorder](https://github.com/handy-computer/handy-recorder). The speech model is [Cohere Transcribe 2.0 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano). The window is made with [Tauri](https://tauri.app).
 
 The name comes from the phonautograph of 1857, the first machine that wrote down a voice. It drew it as a line in soot, which is where the look comes from.
+
+## License
+
+Phonaut's own code is under the [MIT license](LICENSE). The libraries, fonts and speech model that ship with it keep their own, listed in [licenses.txt](src-tauri/licenses.txt).
