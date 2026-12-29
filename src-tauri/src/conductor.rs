@@ -9,15 +9,16 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use handy_recorder::ErrorKind;
 use tauri::{AppHandle, Emitter};
+use transcribe_cpp::CancelToken;
 
-use crate::engine::Job;
+use crate::engine::{Guess, Job};
 use crate::microphone::Microphone;
 use crate::store::Entry;
 use crate::strip::Strip;
 use crate::taps::{Act, Press, Taps};
 use crate::typist::Landed;
 use crate::ui::{Problem, Shared};
-use crate::voice::{Meter, Take};
+use crate::voice::{MARGIN, Meter, Take};
 use crate::{ui, words};
 
 pub enum Event {
@@ -52,6 +53,7 @@ struct Dictation {
     microphone: Option<Microphone>, // none once it has stopped listening
     take: Take,
     parts: usize, // sent to the engine
+    guess: Option<Guess>, // the text so far, being written down during a pause
     texts: Vec<String>,
     failed: bool,
     ended: bool,
@@ -200,7 +202,10 @@ impl Conductor {
         match act {
             Act::Start => self.begin(),
             Act::HandsFree => {}
-            Act::Finish => self.closing = self.listening().then(|| Instant::now() + TAIL),
+            Act::Finish => {
+                let quiet = self.dictations.back().is_some_and(|d| d.take.quiet() >= MARGIN); // so there is no last syllable to wait for
+                self.closing = self.listening().then(|| Instant::now() + if quiet { Duration::ZERO } else { TAIL });
+            }
             Act::Discard => {
                 self.closing = None;
                 if self.listening() {
@@ -231,7 +236,7 @@ impl Conductor {
             Ok(microphone) => {
                 self.shared.set_problem(&self.app, |p| p.microphone = None);
                 let at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_millis() as u64);
-                self.dictations.push_back(Dictation { id: self.last, at, microphone: Some(microphone), take: Take::default(), parts: 0, texts: Vec::new(), failed: false, ended: false });
+                self.dictations.push_back(Dictation { id: self.last, at, microphone: Some(microphone), take: Take::default(), parts: 0, guess: None, texts: Vec::new(), failed: false, ended: false });
             }
             Err(kind) => {
                 self.taps = Taps::Idle;
@@ -258,6 +263,14 @@ impl Conductor {
     fn hear(&mut self, id: u64, sound: &[f32]) {
         let Some(d) = self.dictations.iter_mut().find(|d| d.id == id) else { return };
         let level = d.take.hear(sound);
+        if d.take.quiet() < MARGIN {
+            d.guess = None; // they went on talking
+        }
+        if let Some(sound) = d.take.at_pause() {
+            let (settings, wanted) = (self.shared.store.settings(), CancelToken::new());
+            d.guess = Some(Guess(wanted.clone()));
+            let _ = self.engine.send(Job::Guess { sound, language: settings.language, tidy: settings.tidy, wanted });
+        }
         let (listening, long) = (d.microphone.is_some(), d.take.levels.len() >= LONGEST);
         if let Some(part) = d.take.full_part() {
             self.write_down(id, Some(part));

@@ -5,7 +5,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread;
 use std::time::Duration;
 
-use transcribe_cpp::{Error, Model, RunOptions, Session, SessionOptions, TranscriptStyle};
+use transcribe_cpp::{CancelToken, Error, Model, RunOptions, Session, SessionOptions, TranscriptStyle};
 
 use crate::conductor::Event;
 use crate::voice::RATE;
@@ -19,7 +19,18 @@ const REST: Duration = Duration::from_secs(300); // gives its memory back when u
 pub enum Job {
     /// Someone started talking, so be ready by the time they finish.
     Wake,
+    /// They paused. If they say nothing more, the text is ready when they let go.
+    Guess { sound: Vec<f32>, language: String, tidy: bool, wanted: CancelToken },
     Hear { take: u64, sound: Vec<f32>, language: String, tidy: bool },
+}
+
+/// Dropping it tells the engine that a guess is no longer wanted.
+pub struct Guess(pub CancelToken);
+
+impl Drop for Guess {
+    fn drop(&mut self) {
+        self.0.cancel();
+    }
 }
 
 pub fn start(model: PathBuf, tell: Sender<Event>) -> Sender<Job> {
@@ -33,11 +44,12 @@ fn run(model: &Path, inbox: &Receiver<Job>, tell: &Sender<Event>) {
         let _ = tell.send(Event::EngineFailed(problem));
     }
     let mut session: Option<Session> = None;
+    let mut guessed = None;
     loop {
         let job = match inbox.recv_timeout(if session.is_some() { REST } else { Duration::MAX }) {
             Ok(job) => job,
             Err(RecvTimeoutError::Timeout) => {
-                session = None;
+                (session, guessed) = (None, None);
                 continue;
             }
             Err(RecvTimeoutError::Disconnected) => return,
@@ -54,8 +66,23 @@ fn run(model: &Path, inbox: &Receiver<Job>, tell: &Sender<Event>) {
                 }
             }
         }
-        if let (Job::Hear { take, sound, language, tidy }, Some(session)) = (job, session.as_mut()) {
-            let _ = tell.send(Event::Text(take, hear(session, &sound, &language, tidy)));
+        let Some(session) = session.as_mut() else { continue };
+        match job {
+            Job::Wake => {}
+            Job::Guess { wanted, .. } if wanted.is_cancelled() => {}
+            Job::Guess { sound, language, tidy, wanted } => {
+                session.set_cancel_token(&wanted);
+                guessed = hear(session, &sound, &language, tidy).ok().map(|text| ((sound, language, tidy), text));
+                session.clear_cancel_token();
+            }
+            Job::Hear { take, sound, language, tidy } => {
+                let asked = (sound, language, tidy);
+                let text = match guessed.take() {
+                    Some((guess, text)) if guess == asked => Ok(text),
+                    _ => hear(session, &asked.0, &asked.1, tidy),
+                };
+                let _ = tell.send(Event::Text(take, text));
+            }
         }
     }
 }
@@ -98,6 +125,37 @@ mod tests {
     use crate::microphone::played::read;
     use crate::voice::{CHUNK, Take};
     use crate::words::polish;
+
+    /// Lets go a second after the last word, as people do, and prints how long the text takes.
+    #[test]
+    #[ignore = "needs the model"]
+    fn a_guess_is_the_same_text_sooner() {
+        let (tell, told) = channel();
+        let jobs = start(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/models")).join(MODEL_FILE), tell);
+        let sound = read(Path::new(&std::env::var("PHONAUT_SOUND").expect("PHONAUT_SOUND is a recording")));
+        let ask = |take, sound: &[f32]| {
+            let asked = std::time::Instant::now();
+            jobs.send(Job::Hear { take, sound: sound.to_vec(), language: "en".into(), tidy: true }).unwrap();
+            let Event::Text(_, text) = told.recv().unwrap() else { panic!("no text") };
+            (text.unwrap(), asked.elapsed())
+        };
+        let guess = |sound: &[f32]| {
+            let wanted = CancelToken::new();
+            jobs.send(Job::Guess { sound: sound.to_vec(), language: "en".into(), tidy: true, wanted: wanted.clone() }).unwrap();
+            Guess(wanted)
+        };
+        ask(0, &sound); // loads the model
+        let (text, plain) = ask(1, &sound);
+        let _wanted = guess(&sound);
+        thread::sleep(Duration::from_millis(700));
+        let (same, sooner) = ask(2, &sound);
+        println!("{} ms without, {} ms with a guess", plain.as_millis(), sooner.as_millis());
+        assert_eq!(text, same);
+        assert!(sooner < plain / 2);
+        // More was said after the pause, so the guess must not be used.
+        drop(guess(&sound[..sound.len() / 2]));
+        assert_eq!(ask(3, &sound).0, text);
+    }
 
     /// Writes down every recording in a folder exactly as the app would, to compare
     /// models or settings:

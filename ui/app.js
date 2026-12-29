@@ -116,6 +116,8 @@ function entries() {
   return list;
 }
 
+const timeOf = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }); // making one is slow, and there are 200 rows
+
 function dayName(at) {
   const d = new Date(at), today = new Date(), days = Math.round((new Date(today.toDateString()) - new Date(d.toDateString())) / 864e5);
   if (days === 0) return "Today";
@@ -138,7 +140,7 @@ function entry(e) {
   });
   const el = row("entry",
     [h("p", { className: "meta" }, clock(e.seconds)), canvas],
-    [h("p", { className: "meta" }, new Date(e.at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })), text, more,
+    [h("p", { className: "meta" }, timeOf.format(e.at)), text, more,
       h("div", { className: "tools" }, copy, tool("trash", "Delete", () => remove(e)))]);
   el.shown = () => { more.hidden = text.scrollHeight <= text.clientHeight + 2; draw(); };
   seen.observe(el);

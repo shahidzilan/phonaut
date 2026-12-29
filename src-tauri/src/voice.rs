@@ -40,7 +40,8 @@ pub struct Take {
 /// Longest stretch the model gets at once. It reads up to 35 s in one go.
 const LONGEST: usize = 34 * PER_SECOND;
 const SHORTEST: usize = 18 * PER_SECOND;
-const MARGIN: usize = 10; // chunks of quiet kept around speech
+pub const MARGIN: usize = 10; // chunks of quiet kept around speech
+const WORD: usize = 4; // a click or a breath can sound like a voice for fewer chunks than this
 
 impl Take {
     pub fn hear(&mut self, chunk: &[f32]) -> u8 {
@@ -62,25 +63,51 @@ impl Take {
         self.cut(self.voiced.len())
     }
 
+    /// How many chunks it has been quiet for.
+    pub fn quiet(&self) -> usize {
+        self.voiced.len() - end(&self.voiced)
+    }
+
+    /// At a pause, what `last_part` will return if nothing more is said.
+    pub fn at_pause(&self) -> Option<Vec<f32>> {
+        (self.quiet() == MARGIN).then(|| spoken(&self.sound, &self.voiced)).flatten()
+    }
+
     /// Takes the first chunks off, without the quiet at either end. None if nobody spoke.
     fn cut(&mut self, chunks: usize) -> Option<Vec<f32>> {
         let sound: Vec<f32> = self.sound.drain(..(chunks * CHUNK).min(self.sound.len())).collect();
         let voiced: Vec<bool> = self.voiced.drain(..chunks).collect();
-        // A single click can sound like a voice for a moment. Words take longer.
-        if voiced.iter().filter(|v| **v).count() < 4 {
-            return None;
-        }
-        let first = voiced.iter().position(|v| *v)?.saturating_sub(MARGIN);
-        let last = voiced.iter().rposition(|v| *v)? + 1 + MARGIN;
-        let mut part = sound[(first * CHUNK).min(sound.len())..(last * CHUNK).min(sound.len())].to_vec();
-        part.resize(part.len().max(RATE), 0.0); // the model wants at least a second
-        Some(part)
+        spoken(&sound, &voiced)
     }
 
     /// The levels kept with a dictation: the loudest of every three, as one letter each.
     pub fn trace(&self) -> String {
         self.levels.chunks(3).map(|c| char::from(b'0' + (*c.iter().max().unwrap() as u32 * 63 / 99) as u8)).collect()
     }
+}
+
+/// The sound without the quiet at either end. None if nobody spoke.
+fn spoken(sound: &[f32], voiced: &[bool]) -> Option<Vec<f32>> {
+    if voiced.iter().filter(|v| **v).count() < WORD {
+        return None;
+    }
+    let first = voiced.iter().position(|v| *v)?.saturating_sub(MARGIN);
+    let last = end(voiced) + MARGIN;
+    let mut part = sound[(first * CHUNK).min(sound.len())..(last * CHUNK).min(sound.len())].to_vec();
+    part.resize(part.len().max(RATE), 0.0); // the model wants at least a second
+    Some(part)
+}
+
+/// Where the last word ends. A click or a breath after a pause isn't one.
+fn end(voiced: &[bool]) -> usize {
+    let (mut end, mut later) = (0, 0);
+    for i in (0..voiced.len()).filter(|i| voiced[*i]) {
+        later += 1;
+        if i - end < MARGIN || later == WORD {
+            (end, later) = (i + 1, 0);
+        }
+    }
+    end
 }
 
 /// The middle of the longest quiet stretch after `from`.
@@ -150,6 +177,32 @@ mod tests {
         hear(&mut take, -60.0, 2);
         hear(&mut take, -20.0, 8);
         assert_eq!(take.last_part().unwrap().len(), RATE);
+    }
+
+    #[test]
+    fn a_pause_gives_what_the_end_will_give() {
+        let mut take = Take::default();
+        hear(&mut take, -60.0, 40);
+        assert_eq!(take.at_pause(), None, "nobody has spoken");
+        hear(&mut take, -20.0, 60);
+        hear(&mut take, -60.0, MARGIN - 1);
+        assert_eq!(take.at_pause(), None, "too short a pause");
+        hear(&mut take, -60.0, 1);
+        let early = take.at_pause();
+        assert!(early.is_some());
+        hear(&mut take, -60.0, 50);
+        assert_eq!(take.at_pause(), None, "once for each pause");
+        hear(&mut take, -20.0, WORD - 1); // a breath
+        assert!(take.quiet() > MARGIN);
+        hear(&mut take, -60.0, 20);
+        assert_eq!(early, take.last_part());
+        // A short word after the pause counts, from its start.
+        hear(&mut take, -20.0, 60);
+        hear(&mut take, -60.0, 20);
+        hear(&mut take, -20.0, WORD);
+        assert_eq!(take.quiet(), 0);
+        hear(&mut take, -60.0, 20);
+        assert_eq!(take.last_part().unwrap().len(), (60 + 20 + WORD + MARGIN) * CHUNK);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 [package]
 name = "phonaut"
-version = "0.1.0"
+version = "0.1.1"
 description = "Hold a key, talk, and your words are typed. Runs entirely on your computer."
 edition = "2024"
 rust-version = "1.93"
