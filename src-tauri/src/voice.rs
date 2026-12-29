@@ -15,6 +15,9 @@ pub struct Meter {
 impl Meter {
     /// The chunk's level from 0 to 99, and whether it sounds like a voice.
     pub fn hear(&mut self, chunk: &[f32]) -> (u8, bool) {
+        if chunk.iter().all(|s| *s == 0.0) {
+            return (0, false); // some microphones start with nothing at all, which says nothing about the room
+        }
         let power = chunk.iter().map(|s| s * s).sum::<f32>() / chunk.len().max(1) as f32;
         let db = (10.0 * (power + 1e-9).log10()).clamp(-80.0, 0.0);
         // The first moment is usually the room, but someone may already be talking.
@@ -71,6 +74,20 @@ impl Take {
     /// At a pause, what `last_part` will return if nothing more is said.
     pub fn at_pause(&self) -> Option<Vec<f32>> {
         (self.quiet() == MARGIN).then(|| spoken(&self.sound, &self.voiced)).flatten()
+    }
+
+    pub fn len(&self) -> usize {
+        self.voiced.len()
+    }
+
+    /// How many chunks since `from` sound like a voice.
+    pub fn said(&self, from: usize) -> usize {
+        self.voiced[from..].iter().filter(|v| **v).count()
+    }
+
+    /// What was said since `from`, perhaps up to the middle of a word.
+    pub fn since(&self, from: usize) -> Option<Vec<f32>> {
+        spoken(&self.sound[(from * CHUNK).min(self.sound.len())..], &self.voiced[from..])
     }
 
     /// Takes the first chunks off, without the quiet at either end. None if nobody spoke.
@@ -153,6 +170,25 @@ mod tests {
     }
 
     #[test]
+    fn a_microphone_that_starts_with_nothing() {
+        let mut meter = Meter::default();
+        (0..5).for_each(|_| { meter.hear(&[0.0; CHUNK]); });
+        assert!((0..100).all(|_| !meter.hear(&chunk(-55.0)).1), "that is only the room");
+    }
+
+    #[test]
+    fn a_long_quiet_start_is_cut_off_without_a_part() {
+        let mut take = Take::default();
+        hear(&mut take, -60.0, 900);
+        hear(&mut take, -20.0, 40);
+        hear(&mut take, -60.0, LONGEST - 940);
+        let before = take.len();
+        assert_eq!(take.full_part(), None);
+        assert!(take.len() < before, "so places in it have to be counted anew");
+        assert!(take.last_part().is_some());
+    }
+
+    #[test]
     fn silence_and_clicks_are_not_speech() {
         for db in [-80.0, -60.0, -45.0] {
             let mut take = Take::default();
@@ -203,6 +239,19 @@ mod tests {
         assert_eq!(take.quiet(), 0);
         hear(&mut take, -60.0, 20);
         assert_eq!(take.last_part().unwrap().len(), (60 + 20 + WORD + MARGIN) * CHUNK);
+    }
+
+    #[test]
+    fn the_part_since_a_pause_is_what_was_said_after_it() {
+        let mut take = Take::default();
+        hear(&mut take, -20.0, 60);
+        hear(&mut take, -60.0, MARGIN);
+        let from = take.len();
+        assert_eq!((take.said(from), take.since(from)), (0, None));
+        hear(&mut take, -60.0, 20);
+        hear(&mut take, -20.0, 40);
+        assert_eq!(take.said(from), 40);
+        assert_eq!(take.since(from).unwrap().len(), (MARGIN + 40) * CHUNK);
     }
 
     #[test]

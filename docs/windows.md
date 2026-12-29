@@ -12,6 +12,7 @@ For Windows 10 and 11. The processor needs AVX2, which most made since 2013 have
 Good to know:
 
 - Phonaut never goes online, so it can't update itself. **Check for updates** in Settings opens the newest version in your browser. Install it over the old one, and your settings and dictations stay.
+- From then on it starts with your computer, as an icon near the clock. Turn off **Start when I sign in** in Settings if you don't want that.
 - On an old Windows 10 without Microsoft's web view, the installer downloads that first.
 - Programs that run as administrator only accept text from Phonaut when it runs as administrator too.
 

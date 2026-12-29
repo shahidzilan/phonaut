@@ -39,6 +39,8 @@ pub enum Event {
     /// The last of a dictation's sound has arrived.
     Ended(u64),
     Text(u64, Result<String, String>),
+    /// What a dictation says so far, if that worked, and which request it answers.
+    Guessed(u64, u64, Option<String>),
     EngineFailed(String),
     Landed(Landed),
 }
@@ -46,6 +48,18 @@ pub enum Event {
 const TAIL: Duration = Duration::from_millis(180); // people let go while still saying the last syllable
 const LONGEST: usize = 30 * 60 * 1000 / 30; // chunks in half an hour, in case hands-free is forgotten
 const CHECK: u64 = 0;
+const NEWS: usize = 20; // chunks of voice, 0.6 s, before the words on the strip are brought up to date
+
+/// The words on the strip while someone talks. Only what came after the last pause is
+/// read again each time, so that it stays quick. The typed text never comes from here.
+#[derive(Default)]
+struct Words {
+    settled: String, // up to the last pause
+    from: usize,     // that pause, in chunks
+    seen: usize,     // how far the last request went
+    turn: u64,
+    asked: Option<Option<usize>>, // a request is under way, and the pause it goes up to
+}
 
 struct Dictation {
     id: u64,
@@ -53,7 +67,8 @@ struct Dictation {
     microphone: Option<Microphone>, // none once it has stopped listening
     take: Take,
     parts: usize, // sent to the engine
-    guess: Option<Guess>, // the text so far, being written down during a pause
+    guess: Option<Guess>, // the text so far, being written down
+    words: Words,
     texts: Vec<String>,
     failed: bool,
     ended: bool,
@@ -83,8 +98,14 @@ impl Conductor {
         loop {
             let next = [self.taps.deadline(), self.closing, self.strip.as_ref().and_then(Strip::deadline)].into_iter().flatten().min();
             match inbox.recv_timeout(next.map_or(Duration::MAX, |at| at.saturating_duration_since(Instant::now()))) {
-                Ok(event) => self.handle(event),
-                Err(RecvTimeoutError::Timeout) => {}
+                Ok(event) => {
+                    // A slow microphone can hold everything up, so taps are timed by when they happened.
+                    if let Event::Key(_, at) = &event {
+                        self.end_tap(*at);
+                    }
+                    self.handle(event);
+                }
+                Err(RecvTimeoutError::Timeout) => self.end_tap(Instant::now()),
                 Err(RecvTimeoutError::Disconnected) => return,
             }
             self.catch_up(Instant::now());
@@ -137,9 +158,11 @@ impl Conductor {
                 if let Some(d) = self.dictations.iter_mut().find(|d| d.id == id) {
                     d.failed |= text.is_err();
                     d.texts.push(text.unwrap_or_default());
+                    d.words = Words { turn: d.words.turn, ..Default::default() }; // it is in `texts` now
                 }
                 self.deliver();
             }
+            Event::Guessed(id, turn, text) => self.show_words(id, turn, text),
             Event::Landed(landed) => {
                 self.typing -= 1;
                 match landed {
@@ -152,16 +175,23 @@ impl Conductor {
             }
             Event::EngineFailed(why) => self.shared.set_problem(&self.app, |p| p.engine = Some(Problem::engine(&why))),
             Event::KeysReady => self.shared.set_problem(&self.app, |p| p.keys = None),
-            Event::KeysFailed(why) => self.shared.set_problem(&self.app, |p| p.keys = Some(Problem::keys(&why))),
+            Event::KeysFailed(why) => {
+                #[cfg(target_os = "macos")]
+                ui::ask_for_keys();
+                self.shared.set_problem(&self.app, |p| p.keys = Some(Problem::keys(&why)));
+            }
             Event::KeyChosen(key) => ui::key_chosen(&self.app, &self.shared, key),
             Event::KeyRefused => drop(self.app.emit("key-refused", ())),
         }
     }
 
-    fn catch_up(&mut self, now: Instant) {
+    fn end_tap(&mut self, now: Instant) {
         if let Some(act) = self.taps.wait_over(now) {
             self.act(act);
         }
+    }
+
+    fn catch_up(&mut self, now: Instant) {
         if self.closing.is_some_and(|at| now >= at) {
             self.close();
         }
@@ -204,6 +234,9 @@ impl Conductor {
             Act::HandsFree => {}
             Act::Finish => {
                 let quiet = self.dictations.back().is_some_and(|d| d.take.quiet() >= MARGIN); // so there is no last syllable to wait for
+                if let (false, Some(d)) = (quiet, self.dictations.back_mut()) {
+                    d.guess = None; // more was said since
+                }
                 self.closing = self.listening().then(|| Instant::now() + if quiet { Duration::ZERO } else { TAIL });
             }
             Act::Discard => {
@@ -223,6 +256,11 @@ impl Conductor {
     }
 
     fn begin(&mut self) {
+        #[cfg(target_os = "linux")]
+        if crate::keys::away() {
+            self.taps = Taps::Idle;
+            return;
+        }
         if self.listening() {
             self.close(); // the previous one was still waiting for its last syllable
             self.show_phase("writing"); // so that the line starts anew
@@ -236,7 +274,7 @@ impl Conductor {
             Ok(microphone) => {
                 self.shared.set_problem(&self.app, |p| p.microphone = None);
                 let at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_millis() as u64);
-                self.dictations.push_back(Dictation { id: self.last, at, microphone: Some(microphone), take: Take::default(), parts: 0, guess: None, texts: Vec::new(), failed: false, ended: false });
+                self.dictations.push_back(Dictation { id: self.last, at, microphone: Some(microphone), take: Take::default(), parts: 0, guess: None, words: Words::default(), texts: Vec::new(), failed: false, ended: false });
             }
             Err(kind) => {
                 self.taps = Taps::Idle;
@@ -263,23 +301,51 @@ impl Conductor {
     fn hear(&mut self, id: u64, sound: &[f32]) {
         let Some(d) = self.dictations.iter_mut().find(|d| d.id == id) else { return };
         let level = d.take.hear(sound);
-        if d.take.quiet() < MARGIN {
-            d.guess = None; // they went on talking
-        }
-        if let Some(sound) = d.take.at_pause() {
-            let (settings, wanted) = (self.shared.store.settings(), CancelToken::new());
+        let settings = self.shared.store.settings();
+        let news = settings.strip && self.strip.is_some() && self.closing.is_none() && d.microphone.is_some() && d.words.asked.is_none() && d.parts == d.texts.len() && d.take.said(d.words.seen) >= NEWS;
+        let pause = d.take.at_pause().map(|sound| (sound, Some(d.take.len())));
+        if let Some((sound, pause)) = pause.or_else(|| news.then(|| d.take.since(d.words.from)).flatten().map(|sound| (sound, None))) {
+            let wanted = CancelToken::new();
             d.guess = Some(Guess(wanted.clone()));
-            let _ = self.engine.send(Job::Guess { sound, language: settings.language, tidy: settings.tidy, wanted });
+            d.words.turn += 1;
+            (d.words.seen, d.words.asked) = (d.take.len(), Some(pause));
+            let _ = self.engine.send(Job::Guess { take: id, turn: d.words.turn, sound, language: settings.language, tidy: settings.tidy, wanted });
         }
         let (listening, long) = (d.microphone.is_some(), d.take.levels.len() >= LONGEST);
-        if let Some(part) = d.take.full_part() {
-            self.write_down(id, Some(part));
+        let before = d.take.len();
+        let part = d.take.full_part();
+        if d.take.len() < before {
+            (d.words.from, d.words.seen, d.words.asked) = (0, 0, None);
+            d.words.turn += 1; // whatever is under way counts from before the cut
+            if part.is_none() {
+                d.words.settled.clear(); // only quiet was cut off, so all the words are still to come
+            }
         }
+        self.write_down(id, part);
         if listening {
             let _ = self.app.emit("level", level);
             if long && self.closing.is_none() {
                 self.stop(Act::Finish);
             }
+        }
+    }
+
+    fn show_words(&mut self, id: u64, turn: u64, text: Option<String>) {
+        let Some(d) = self.dictations.iter_mut().find(|d| d.id == id && d.words.turn == turn) else { return };
+        let pause = d.words.asked.take().flatten();
+        let Some(text) = text else { return };
+        let text = if let Some(pause) = pause {
+            (d.words.settled, d.words.from) = (text, pause);
+            d.words.settled.clone()
+        } else {
+            format!("{} {}", d.words.settled, text.trim_end_matches('.')) // it puts one even in the middle of a sentence
+        };
+        if d.microphone.is_some() {
+            let text = words::polish(&format!("{} {text}", d.texts.join(" ")), &self.shared.store.settings().words);
+            if let Some(strip) = &mut self.strip {
+                strip.open = !text.is_empty();
+            }
+            let _ = self.app.emit("words", text);
         }
     }
 

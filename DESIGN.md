@@ -36,7 +36,7 @@ typography:
   hint: "400 13px/20px ui"
   meta: "400 12px/16px ui, tabular figures"
 spacing: { unit: 4px, row-padding: 24px 32px, control-gap: 8px, group-gap: 32px }
-radii: { control: 8px, inner: 6px, field-large: 12px, strip: 12px }
+radii: { control: 8px, inner: 6px, field-large: 12px, strip: 24px }
 sizes: { control: 32px, icon: 16px, icon-stroke: 1.5, band: "208 / 264 / 336 / 400px", words: 832px }
 motion: { ease: "cubic-bezier(.22, 1, .36, 1)", feedback: 150ms, enter: "240-450ms" }
 ---
@@ -78,12 +78,12 @@ None inside the window: surface steps and hairlines only. The floating strip and
 
 ## Shapes
 
-Controls 8px, parts inside a control 6px, the strip and the large field 12px. Key caps have a 2px lower edge.
+Controls 8px, parts inside a control 6px, the large field 12px, the strip 24px so that it starts as a circle. Key caps have a 2px lower edge.
 
 ## Components
 
 - **The line** (`ui/trace.js`). Height is the real loudness, the swing is drawn. At rest it is blank paper with the stylus lifted. Listening, it is written from the left with an amber tip, hollow until the first sound arrives. Writing it down, a brighter stretch travels along it. In the list it is still and quiet, and lights up when the row is hovered.
-- **The strip.** The same paper, 48px high, top center of the screen with the pointer, clear of the text field that chats have at the bottom. It never takes the focus. Hands-free adds "Discard" and "Done", except on macOS, where a click would take the focus. It also carries the rare one-line message.
+- **The strip.** A 48px bubble of the same paper with the line in it, top center of the screen with the pointer, clear of the text field that chats have at the bottom. With the first words it opens into a 440px bar, and it grows down to the newest three lines, 16px/24px words, about a second behind the voice. Only new words fade in, and older lines move up and out. It never takes the focus. Hands-free adds round "Discard" and "Done" buttons, except on macOS, where a click would take the focus. It also carries the rare one-line message.
 - **Entry.** Length and line on the left, time and text on the right, Copy and Delete on hover or focus.
 - **Setting.** Label, one-line hint, control at the right edge. Switches are ink when on.
 - **Message.** Bottom left of the words side, always with "Undo" after a delete.
@@ -106,7 +106,7 @@ Controls 8px, parts inside a control 6px, the strip and the large field 12px. Ke
 
 ## Responsive
 
-The window can be as small as 720 by 520. The soot side is 208px below 760px, 264px normally, 336px from 1200px and 400px from 1600px. On Windows the window buttons are drawn by the page so that the soot reaches the edge; macOS keeps its own buttons over the soot side, Linux its own title bar. Reduced motion removes every transition.
+The window can be as small as 720 by 520. The soot side is 208px below 760px, 264px normally, 336px from 1200px and 400px from 1600px. On Windows the window buttons are drawn by the page so that the soot reaches the edge; macOS keeps its own buttons over the soot side, Linux its own title bar. Reduced motion removes every transition in the window. The strip still fades in and opens, but nothing pops or fades in it.
 
 ## Iteration guide
 

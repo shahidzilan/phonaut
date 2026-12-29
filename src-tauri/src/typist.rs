@@ -30,6 +30,8 @@ pub fn start(keys: Arc<Keys>, tell: Sender<Event>) -> Sender<String> {
             #[cfg(target_os = "linux")]
             system::plug_in();
             for text in inbox {
+                #[cfg(target_os = "linux")]
+                keys.hands_off();
                 let _ = tell.send(Event::Landed(system::insert(&text, keys.uses_left())));
             }
         })

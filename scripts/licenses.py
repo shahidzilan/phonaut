@@ -16,7 +16,10 @@ BUNDLED = [
     ("Typeface: Literata", "literata.txt"),
     ("Typeface: Instrument Sans", "instrument-sans.txt"),
     ("Icons: Lucide", "lucide.txt"),
+    ("Matrix routines from llamafile, inside the speech engine", "llamafile.txt"),
+    ("Microsoft Edge WebView2 loader, in the Windows version", "webview2.txt"),
 ]
+MIT = (HERE / "notices" / "llamafile.txt").read_text(encoding="utf-8").split("\n", 1)[1]
 RULE = "\n\n" + "=" * 78 + "\n\n"
 
 
@@ -53,7 +56,10 @@ def main():
     crates, users, texts = shipped(), {}, {}
     for crate in crates:
         name = f"{crate['name']} {crate['version']} ({crate['license'] or 'see below'})"
-        for text in notices(crate) or [f"The package has no license file of its own. Its source: {crate['repository'] or 'https://crates.io/crates/' + crate['name']}"]:
+        source = f"The package has no license file of its own. Its source: {crate['repository'] or 'https://crates.io/crates/' + crate['name']}"
+        if "MIT" in (crate["license"] or ""):
+            source += f"\n\nCopyright {', '.join(crate['authors']) or 'the authors of ' + crate['name']}\n{MIT}"
+        for text in notices(crate) or [source.strip()]:
             key = re.sub(r"\W+", " ", text).lower()
             texts.setdefault(key, text)
             users.setdefault(key, []).append(name)

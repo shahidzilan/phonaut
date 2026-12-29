@@ -166,11 +166,12 @@ impl Window {
         });
     }
 
-    /// Puts the text on the clipboard for good, like a normal copy.
+    /// Puts the text on the clipboard for good, like a normal copy that stays on this computer.
     fn leave(&self, text: &[u16]) -> bool {
         self.open(|| {
             let _ = unsafe { EmptyClipboard() };
             put(CF_UNICODETEXT, bytes_of(text));
+            put(unsafe { RegisterClipboardFormatW(w!("CanUploadToCloudClipboard")) }, &0u32.to_ne_bytes());
         })
         .is_some()
     }

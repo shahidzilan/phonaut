@@ -133,7 +133,7 @@ select.field { appearance: none; padding-right: 32px; text-overflow: ellipsis; b
 .search { position: absolute; top: 18px; right: 24px; width: 200px; z-index: 1; }
 .search .icon { position: absolute; left: 10px; top: 8px; color: var(--ink-3); pointer-events: none; }
 .search .field { padding-left: 34px; }
-.switch { position: relative; width: 36px; height: 20px; border-radius: 10px; background: var(--edge); transition: background-color .15s; flex: none; }
+.switch { position: relative; width: 36px; height: 20px; border-radius: 10px; background: var(--ink-3); transition: background-color .15s; flex: none; }
 .switch::after { content: ""; position: absolute; left: 3px; top: 3px; width: 14px; height: 14px; border-radius: 7px; background: var(--page); transition: transform .18s var(--ease); }
 .switch[aria-checked="true"] { background: var(--ink); }
 .switch[aria-checked="true"]::after { transform: translateX(16px); }
@@ -146,8 +146,9 @@ select.field { appearance: none; padding-right: 32px; text-overflow: ellipsis; b
 .head { padding: 24px 0 32px; }
 .line { display: flex; align-items: center; gap: 12px; }
 .hint { color: var(--ink-3); font-size: 13px; }
-.faint { color: var(--scratch-2); opacity: .75; }
+.faint { color: var(--scratch-2); }
 .none .words { color: var(--ink-3); padding-top: 24px; margin-top: 64px; box-shadow: 0 -1px var(--line); }
+.none p { overflow-wrap: anywhere; }
 .add { padding-bottom: 24px; }
 .add label { display: block; font-size: 13px; margin-bottom: 8px; color: var(--ink-2); }
 .add .voice label { color: var(--scratch-2); }
@@ -182,11 +183,20 @@ select.field { appearance: none; padding-right: 32px; text-overflow: ellipsis; b
 .setup .set { max-width: 520px; margin-top: 12px; border-top: 0; }
 .try { display: block; height: 128px; padding: 12px 14px; margin-top: 24px; max-width: 520px; resize: none; border-radius: 12px; font: 400 16px/26px var(--words); }
 
-#toast { position: fixed; left: calc(var(--band) + 32px); bottom: 24px; display: flex; align-items: center; gap: 16px; height: 40px; padding: 0 16px; border-radius: 10px; background: var(--ink); color: var(--page); opacity: 0; transform: translateY(6px); pointer-events: none; transition: opacity .16s, transform .25s var(--ease); }
-#toast.show { opacity: 1; transform: none; pointer-events: auto; }
+#toast { position: fixed; left: calc(var(--band) + 32px); right: 24px; width: fit-content; bottom: 24px; display: flex; align-items: center; gap: 16px; min-height: 40px; padding: 8px 16px; border-radius: 10px; background: var(--ink); color: var(--page); opacity: 0; visibility: hidden; transform: translateY(6px); pointer-events: none; transition: opacity .16s, visibility .16s, transform .25s var(--ease); }
+#toast.show { opacity: 1; visibility: visible; transform: none; pointer-events: auto; }
 #toast button { font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
+#toast :focus-visible { outline-color: var(--page); }
 
 @media (min-width: 1200px) { :root { --band: 336px; } }
 @media (min-width: 1600px) { :root { --band: 400px; } }
 @media (max-width: 760px) { :root { --band: 208px; } .voice { padding: 0 16px; } .words { padding: 0 24px; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+/* High contrast takes the backgrounds away, and with them what is on or chosen. */
+@media (forced-colors: active) {
+  .switch { border: 1px solid ButtonText; }
+  .switch::after { left: 2px; top: 2px; background: ButtonText; forced-color-adjust: none; }
+  .switch[aria-checked="true"] { background: Highlight; forced-color-adjust: none; }
+  .switch[aria-checked="true"]::after { background: HighlightText; }
+  nav [aria-current], .pick [aria-pressed="true"] { outline: 2px solid Highlight; }
+}

@@ -58,7 +58,7 @@ export class Live {
     const yAt = x => h / 2 + (between(this.levels, (x - pad + moved) / step) * (h / 2 - 3) + 0.35) * swing(x + moved);
     ctx.strokeStyle = color;
     if (moved > 0) {
-      const ink = ctx.createLinearGradient(0, 0, 28, 0);
+      const ink = ctx.createLinearGradient(0, 0, Math.min(28, w / 4), 0);
       ink.addColorStop(0, "transparent");
       ink.addColorStop(1, color);
       ctx.strokeStyle = ink;

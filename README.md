@@ -27,6 +27,8 @@ So far only the Windows version has been tried on a real computer. The Mac and L
 | Press **Esc** while talking | Nothing is typed |
 | Say "new line" or "new paragraph" between two pauses | The text breaks there |
 
+- **Your words show up** in a small bar at the top of the screen while you talk. They are a first guess, and the text that is typed comes from everything you said. On Wayland there is no bar.
+- **It starts with your computer,** without a window. Turn that off in the setup or in Settings, Start when I sign in.
 - **Another key.** Settings, Key to hold. Any function key works, and so do combinations like Ctrl + Space.
 - **A name comes out wrong.** Add it on the Dictionary page once. Close misspellings and words that sound the same are corrected too. For a name that isn't in Latin letters, also enter how it comes out wrong, because only exactly that is replaced.
 - **Ums and false starts** are left out. Turn that off in Settings to get every word as you said it.
@@ -40,7 +42,7 @@ It understands English, French, German, Italian, Spanish, Portuguese, Greek, Dut
 - The last 200 dictations are kept as text so you can copy them again. You can turn that off, or delete them all, in Settings.
 - To type, Phonaut puts the text on the clipboard for a moment, presses paste, and puts back what was there before.
 
-Your settings and dictations are two files in one folder: `%APPDATA%\com.phonaut.desktop` on Windows, `~/Library/Application Support/com.phonaut.desktop` on a Mac, `~/.local/share/com.phonaut.desktop` on Linux.
+Your settings and dictations are two files in one folder: `%APPDATA%\com.phonaut.desktop` on Windows, `~/Library/Application Support/com.phonaut.desktop` on a Mac, `~/.local/share/com.phonaut.desktop` on Linux. On a work computer with a roaming profile, Windows also copies that folder to the company’s server.
 
 ## Build it
 
@@ -50,7 +52,7 @@ You need [Rust](https://rustup.rs), Python 3.11 or newer, Node.js, CMake and a C
 python scripts/model.py              # downloads the speech model once, 335 MB
 cd src-tauri
 cargo test
-npx @tauri-apps/cli@2 build          # the installer is then in target/release/bundle
+npx @tauri-apps/cli@2.13.1 build     # the installer is then in target/release/bundle
 ```
 
 An installer can only be built on the system it is for. On GitHub, [build.yml](.github/workflows/build.yml) builds all of them, and pushing a tag like `v0.1.0` collects them in a draft release, under the names that the download pages link to.

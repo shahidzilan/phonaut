@@ -19,8 +19,9 @@ const REST: Duration = Duration::from_secs(300); // gives its memory back when u
 pub enum Job {
     /// Someone started talking, so be ready by the time they finish.
     Wake,
-    /// They paused. If they say nothing more, the text is ready when they let go.
-    Guess { sound: Vec<f32>, language: String, tidy: bool, wanted: CancelToken },
+    /// The text so far, to show it. After a pause it may also be the whole text, which is
+    /// then ready when they let go.
+    Guess { take: u64, turn: u64, sound: Vec<f32>, language: String, tidy: bool, wanted: CancelToken },
     Hear { take: u64, sound: Vec<f32>, language: String, tidy: bool },
 }
 
@@ -70,9 +71,11 @@ fn run(model: &Path, inbox: &Receiver<Job>, tell: &Sender<Event>) {
         match job {
             Job::Wake => {}
             Job::Guess { wanted, .. } if wanted.is_cancelled() => {}
-            Job::Guess { sound, language, tidy, wanted } => {
+            Job::Guess { take, turn, sound, language, tidy, wanted } => {
                 session.set_cancel_token(&wanted);
-                guessed = hear(session, &sound, &language, tidy).ok().map(|text| ((sound, language, tidy), text));
+                let text = hear(session, &sound, &language, tidy).ok();
+                let _ = tell.send(Event::Guessed(take, turn, text.clone()));
+                guessed = text.map(|text| ((sound, language, tidy), text));
                 session.clear_cancel_token();
             }
             Job::Hear { take, sound, language, tidy } => {
@@ -136,12 +139,12 @@ mod tests {
         let ask = |take, sound: &[f32]| {
             let asked = std::time::Instant::now();
             jobs.send(Job::Hear { take, sound: sound.to_vec(), language: "en".into(), tidy: true }).unwrap();
-            let Event::Text(_, text) = told.recv().unwrap() else { panic!("no text") };
-            (text.unwrap(), asked.elapsed())
+            let text = told.iter().find_map(|e| if let Event::Text(_, text) = e { Some(text) } else { None });
+            (text.unwrap().unwrap(), asked.elapsed())
         };
         let guess = |sound: &[f32]| {
             let wanted = CancelToken::new();
-            jobs.send(Job::Guess { sound: sound.to_vec(), language: "en".into(), tidy: true, wanted: wanted.clone() }).unwrap();
+            jobs.send(Job::Guess { take: 0, turn: 0, sound: sound.to_vec(), language: "en".into(), tidy: true, wanted: wanted.clone() }).unwrap();
             Guess(wanted)
         };
         ask(0, &sound); // loads the model

@@ -22,11 +22,12 @@ pub struct Keys {
     /// A dictation is running, so Escape belongs to it.
     pub dictating: AtomicBool,
     capturing: AtomicBool,
+    held: AtomicBool, // a modifier key is down
 }
 
 impl Keys {
     pub fn start(chosen: &str, tell: Sender<Event>) -> Arc<Keys> {
-        let keys = Arc::new(Keys { chosen: Mutex::new(parse(chosen)), blocked: Arc::new(Mutex::new(HashSet::new())), dictating: AtomicBool::new(false), capturing: AtomicBool::new(false) });
+        let keys = Arc::new(Keys { chosen: Mutex::new(parse(chosen)), blocked: Arc::new(Mutex::new(HashSet::new())), dictating: AtomicBool::new(false), capturing: AtomicBool::new(false), held: AtomicBool::new(false) });
         let watched = keys.clone();
         thread::Builder::new().name("keys".into()).spawn(move || watch(&watched, &tell)).expect("a thread for the keyboard");
         keys
@@ -41,6 +42,15 @@ impl Keys {
     pub fn uses_left(&self) -> bool {
         let chosen = *self.chosen.lock().unwrap();
         chosen.key.is_none() && [Modifiers::CTRL_LEFT, Modifiers::SHIFT_LEFT].contains(&chosen.modifiers)
+    }
+
+    /// Waits until no modifier key is held, or the paste shortcut would become something else.
+    #[cfg(target_os = "linux")]
+    pub fn hands_off(&self) {
+        let start = Instant::now();
+        while self.held.load(SeqCst) && start.elapsed() < Duration::from_secs(1) {
+            thread::sleep(Duration::from_millis(10));
+        }
     }
 
     /// The next key pressed is reported instead of being used.
@@ -61,6 +71,14 @@ impl Keys {
             blocked.extend([Modifiers::empty(), chosen.modifiers].map(|modifiers| Hotkey { modifiers, key: Some(Key::Escape) }));
         }
     }
+}
+
+/// Someone else is at the screen now. The keyboard still reaches this account's programs then.
+#[cfg(target_os = "linux")]
+pub fn away() -> bool {
+    let Ok(session) = std::env::var("XDG_SESSION_ID") else { return false };
+    let said = std::process::Command::new("loginctl").args(["show-session", &session, "--property=Active", "--value"]).output();
+    said.is_ok_and(|said| said.stdout.starts_with(b"no"))
 }
 
 fn parse(key: &str) -> Hotkey {
@@ -105,10 +123,14 @@ fn watch(keys: &Keys, tell: &Sender<Event>) {
     }
 }
 
+/// A held key repeats itself sooner than this, on the slowest setting too.
+const LOST: Duration = Duration::from_millis(1500);
+
 /// What is known about the keys that are down right now.
 #[derive(Default)]
 struct Hand {
     down: bool,           // the chosen key
+    repeated: Option<Instant>, // when it last said so
     escape: bool,         // the Escape key
     guarding: bool,       // Escape is being kept from other programs
     captured: Option<Modifiers>, // most modifiers held at once while capturing
@@ -117,6 +139,7 @@ struct Hand {
 impl Hand {
     fn feel(&mut self, keys: &Keys, tell: &Sender<Event>, event: KeyEvent) {
         let now = Instant::now();
+        keys.held.store(!event.modifiers.is_empty(), SeqCst);
         let say = |press| drop(tell.send(Event::Key(press, now)));
         if keys.capturing.load(SeqCst) {
             return self.capture(keys, tell, event);
@@ -129,6 +152,8 @@ impl Hand {
             None if self.down => event.modifiers.contains(chosen.modifiers),
             None => event.key.is_none() && event.is_key_down && chosen.modifiers.matches(event.modifiers),
         };
+        let pressed = event.is_key_down && chosen.key.is_some() && event.key == chosen.key;
+        let before = if pressed { self.repeated.replace(now) } else { None };
         if down != self.down {
             self.down = down;
             if down {
@@ -136,6 +161,8 @@ impl Hand {
                 keys.block(true);
             }
             say(if down { Press::Down } else { Press::Up });
+        } else if pressed && before.is_some_and(|at| now - at > LOST) {
+            say(Press::Escape); // it came up unseen, behind the lock screen, and what was heard since is nobody's dictation
         } else if event.key == Some(Key::Escape) {
             self.escape = event.is_key_down;
             if event.is_key_down {
@@ -253,7 +280,7 @@ mod tests {
 
     fn keys(chosen: &str) -> (Keys, Sender<Event>, Receiver<Event>) {
         let (tell, told) = channel();
-        (Keys { chosen: Mutex::new(parse(chosen)), blocked: Default::default(), dictating: AtomicBool::new(false), capturing: AtomicBool::new(false) }, tell, told)
+        (Keys { chosen: Mutex::new(parse(chosen)), blocked: Default::default(), dictating: AtomicBool::new(false), capturing: AtomicBool::new(false), held: AtomicBool::new(false) }, tell, told)
     }
 
     fn presses(told: &Receiver<Event>) -> Vec<Press> {
@@ -287,6 +314,11 @@ mod tests {
             hand.feel(&keys, &tell, e);
         }
         assert_eq!(presses(&told), [Press::Down, Press::Up]);
+        // Let go behind the lock screen, and pressed again much later.
+        hand.feel(&keys, &tell, event(NONE, Some(Key::F8), true));
+        hand.repeated = Instant::now().checked_sub(Duration::from_secs(60));
+        hand.feel(&keys, &tell, event(NONE, Some(Key::F8), true));
+        assert_eq!(presses(&told), [Press::Down, Press::Escape]);
     }
 
     #[test]

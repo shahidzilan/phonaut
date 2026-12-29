@@ -97,7 +97,7 @@ fn spell(text: &str, dictionary: &[Word]) -> String {
             heard.extend(letters(&text[pieces[last].0..pieces[last].1]));
             let heard_sound = sound(&heard);
             for k in &known {
-                let exact = !heard.is_empty() && (k.letters == heard && plain_spelling(k.write) || k.hears.contains(&heard));
+                let exact = !heard.is_empty() && (k.letters == heard && plain_spelling(k.write) && (first == last || heard.len() > 5 || self::pieces(k.write).len() > 1) || k.hears.contains(&heard));
                 let score = if exact { 2.0 } else { alike(&heard_sound, &k.sound) };
                 if score > 0.0 {
                     found.push((score, first, last, k.write));
@@ -305,6 +305,9 @@ mod tests {
         for text in ["Marine life, more or less, and Mary too.", "I understand the answer is on.", "The barline is thin.", "Plan C is a B or C."] {
             assert_eq!(polish(text, &words), text);
         }
+        // Short names don't swallow two ordinary words.
+        let names = [word("Ina", &[]), word("Isa", &[]), word("Ana", &[])];
+        assert_eq!(polish("It is in a box. This is a test of ana.", &names), "It is in a box. This is a test of Ana.");
         assert_eq!(polish("I write see plus plus.", &words), "I write C++.");
     }
 

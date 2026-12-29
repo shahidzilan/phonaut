@@ -107,7 +107,10 @@ impl Shared {
         if clipboard.is_none() {
             *clipboard = Some(arboard::Clipboard::new()?);
         }
-        clipboard.as_mut().unwrap().set_text(text)
+        let copy = clipboard.as_mut().unwrap().set();
+        #[cfg(windows)]
+        let copy = arboard::SetExtWindows::exclude_from_cloud(copy); // Windows can share the clipboard between devices
+        copy.text(text)
     }
 }
 
@@ -282,16 +285,50 @@ fn start_with_computer(app: &AppHandle, on: bool) -> Result<(), String> {
     }
     start.enable().map_err(|e| e.to_string())?;
     #[cfg(windows)]
-    {
-        // The plugin leaves out the quotes, which folders with a space in their name need.
-        use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegSetKeyValueW};
-        use windows::core::{HSTRING, w};
-        let program = std::env::current_exe().map_err(|e| e.to_string())?;
-        let line: Vec<u16> = format!("\"{}\" --hidden\0", program.display()).encode_utf16().collect();
-        let name = HSTRING::from(app.package_info().name.as_str());
-        unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run"), &name, REG_SZ.0, Some(line.as_ptr().cast()), size_of_val(&line[..]) as u32) }.ok().map_err(|e| e.message())?;
-    }
+    write_run_line(app)?; // the plugin leaves out the quotes, which folders with a space in their name need
     Ok(())
+}
+
+#[cfg(windows)]
+fn write_run_line(app: &AppHandle) -> Result<(), String> {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegSetKeyValueW};
+    use windows::core::{HSTRING, w};
+    let program = std::env::current_exe().map_err(|e| e.to_string())?;
+    let line: Vec<u16> = format!("\"{}\" --hidden\0", program.display()).encode_utf16().collect();
+    let name = HSTRING::from(app.package_info().name.as_str());
+    unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run"), &name, REG_SZ.0, Some(line.as_ptr().cast()), size_of_val(&line[..]) as u32) }.ok().map_err(|e| e.message())
+}
+
+/// It starts with the computer from the first run on, until that is turned off in the setup
+/// or in Settings. Later runs only renew what an update or a move took away.
+pub fn keep_starting(app: &AppHandle, shared: &Shared, first_run: bool) {
+    if tauri::is_dev() {
+        return;
+    }
+    let mut settings = shared.store.settings();
+    if first_run {
+        settings.autostart = start_with_computer(app, true).is_ok();
+        let _ = shared.store.save_settings(settings);
+    } else if settings.autostart {
+        // Not through the plugin, which would undo it being turned off in the Task Manager.
+        #[cfg(windows)]
+        let _ = write_run_line(app);
+        // The first run may have been from the disk image.
+        #[cfg(target_os = "macos")]
+        let _ = app.autolaunch().enable();
+    }
+}
+
+/// Has macOS ask for the right to see the keyboard, which also puts Phonaut on the list there.
+#[cfg(target_os = "macos")]
+pub fn ask_for_keys() {
+    use objc2_foundation::{NSDictionary, NSNumber, NSString};
+    #[link(name = "ApplicationServices", kind = "framework")]
+    unsafe extern "C" {
+        fn AXIsProcessTrustedWithOptions(options: *const std::ffi::c_void) -> bool;
+    }
+    let options = NSDictionary::from_slices(&[&*NSString::from_str("AXTrustedCheckOptionPrompt")], &[&*NSNumber::numberWithBool(true)]);
+    unsafe { AXIsProcessTrustedWithOptions((&raw const *options).cast()) };
 }
 
 /// The keyboard thread reports the key that was pressed for this.
@@ -338,12 +375,12 @@ pub fn remove(shared: App, at: u64) -> Result<Vec<Entry>, String> {
 
 #[tauri::command(async)]
 pub fn restore(shared: App, entry: Entry) -> Result<Vec<Entry>, String> {
-    shared.store.change_history(|h| h.push(entry)).map_err(cannot_save)
+    shared.store.change_history(|h| if h.iter().all(|e| e.at != entry.at) { h.push(entry) }).map_err(cannot_save)
 }
 
 #[tauri::command(async)]
 pub fn clear(shared: App) -> Result<Vec<Entry>, String> {
-    shared.store.change_history(Vec::clear).map_err(cannot_save)
+    shared.store.clear_history().map_err(cannot_save)
 }
 
 #[tauri::command(async)]

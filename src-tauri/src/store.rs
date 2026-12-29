@@ -64,7 +64,7 @@ impl Store {
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut private, 0o700); // Windows and macOS keep such folders private themselves
         private.recursive(true).create(&folder)?;
-        Ok(Store { settings: Mutex::new(read(&folder.join("settings.json"))), history: Mutex::new(read(&folder.join("history.json"))), folder })
+        Ok(Store { settings: Mutex::new(read(&folder.join("settings.json"))?), history: Mutex::new(read(&folder.join("history.json"))?), folder })
     }
 
     pub fn settings(&self) -> Settings {
@@ -81,6 +81,14 @@ impl Store {
         self.history.lock().unwrap().clone()
     }
 
+    /// Forgets every dictation, also those in a damaged file that was kept aside.
+    pub fn clear_history(&self) -> io::Result<Vec<Entry>> {
+        match fs::remove_file(self.folder.join("history.damaged.json")) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => self.change_history(Vec::clear),
+        }
+    }
+
     pub fn change_history(&self, change: impl FnOnce(&mut Vec<Entry>)) -> io::Result<Vec<Entry>> {
         let mut history = self.history.lock().unwrap();
         change(&mut history);
@@ -91,13 +99,23 @@ impl Store {
     }
 }
 
-/// A missing file gives the defaults. A damaged one does too, but is kept aside.
-fn read<T: DeserializeOwned + Default>(path: &Path) -> T {
-    let Ok(text) = fs::read(path) else { return T::default() };
-    serde_json::from_slice(&text).unwrap_or_else(|_| {
+/// A missing file gives the defaults. A damaged one does too, but is kept aside. One that
+/// can't be read may only be in use for a moment, and must not be replaced with the defaults.
+fn read<T: DeserializeOwned + Default>(path: &Path) -> io::Result<T> {
+    let mut tries = 0;
+    let text = loop {
+        match fs::read(path) {
+            Ok(text) => break text,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(T::default()),
+            Err(e) if tries == 30 => return Err(e),
+            Err(_) => std::thread::sleep(std::time::Duration::from_millis(100)),
+        }
+        tries += 1;
+    };
+    Ok(serde_json::from_slice(&text).unwrap_or_else(|_| {
         let _ = fs::rename(path, path.with_extension("damaged.json"));
         T::default()
-    })
+    }))
 }
 
 /// Writes beside the old file first, so a crash or power cut never leaves half a file.
@@ -161,6 +179,12 @@ mod tests {
         assert_eq!(store.settings(), Settings { key: "F9".into(), ..Settings::default() });
         assert!(store.history().is_empty());
         assert!(folder.join("history.damaged.json").exists());
+        store.clear_history().unwrap();
+        assert!(!folder.join("history.damaged.json").exists());
+        // One that can't be read is an error, or the next change would replace it.
+        fs::remove_file(folder.join("history.json")).unwrap();
+        fs::create_dir(folder.join("history.json")).unwrap();
+        assert!(Store::open(folder.clone()).is_err());
         fs::remove_dir_all(folder).unwrap();
     }
 }

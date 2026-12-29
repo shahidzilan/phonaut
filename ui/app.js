@@ -84,7 +84,7 @@ function tick() {
       stop: canvas.clientWidth * 0.86,
       glint: app.phase === "writing" ? performance.now() / 900 : 0,
     });
-    if (startedAt && app.phase !== "check") $("clock").textContent = clock((performance.now() - startedAt) / 1000);
+    if (startedAt && (app.phase === "listening" || app.phase === "handsfree")) $("clock").textContent = clock((performance.now() - startedAt) / 1000);
   }
   if (on) tick.frame = requestAnimationFrame(tick);
 }
@@ -125,14 +125,21 @@ function dayName(at) {
   return d.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: d.getFullYear() === today.getFullYear() ? undefined : "numeric" });
 }
 
+const opened = new Set(); // those shown in full, which stay so when the list is drawn anew
+
 function entry(e) {
-  const canvas = h("canvas"), text = h("p", { className: "text", dir: "auto" }, e.text);
+  const canvas = h("canvas"), text = h("p", { className: `text ${opened.has(e.at) ? "open" : ""}`, dir: "auto" }, e.text);
   const draw = () => {
     const lineHeight = 26, lines = Math.round(text.clientHeight / lineHeight);
     canvas.style.height = `${lines * lineHeight}px`;
     still(canvas, [...e.trace].map(c => ((c.charCodeAt(0) - 48) / 63) * 99), { color: css("--scratch"), lines, lineHeight });
   };
-  const more = h("button", { className: "more", hidden: true, onclick: () => { more.textContent = text.classList.toggle("open") ? "Show less" : "Show all"; draw(); } }, "Show all");
+  const toggle = () => {
+    opened.delete(e.at) || opened.add(e.at);
+    more.textContent = text.classList.toggle("open") ? "Show less" : "Show all";
+    draw();
+  };
+  const more = h("button", { className: "more", hidden: true, onclick: toggle }, opened.has(e.at) ? "Show less" : "Show all");
   const copy = tool("copy", "Copy", async () => {
     await invoke("copy", { text: e.text });
     copy.replaceChildren(icon("check"));
@@ -142,7 +149,7 @@ function entry(e) {
     [h("p", { className: "meta" }, clock(e.seconds)), canvas],
     [h("p", { className: "meta" }, timeOf.format(e.at)), text, more,
       h("div", { className: "tools" }, copy, tool("trash", "Delete", () => remove(e)))]);
-  el.shown = () => { more.hidden = text.scrollHeight <= text.clientHeight + 2; draw(); };
+  el.shown = () => { more.hidden = !opened.has(e.at) && text.scrollHeight <= text.clientHeight + 2; draw(); };
   seen.observe(el);
   if (e.at === fresh) el.classList.add("fresh");
   return el;
@@ -155,9 +162,16 @@ const seen = new IntersectionObserver(items => items.forEach(({ isIntersecting, 
   target.shown();
 }), { rootMargin: "300px" });
 
+// The focus goes from the deleted row to the one that takes its place.
+async function deleting(selector, run) {
+  const at = [...document.querySelectorAll(selector)].indexOf(document.activeElement);
+  await run();
+  const left = [...document.querySelectorAll(selector)];
+  if (at >= 0) left[Math.min(at, left.length - 1)]?.focus({ preventScroll: true });
+}
+
 async function remove(e) {
-  app.history = await invoke("remove", { at: e.at });
-  render();
+  await deleting(".entry .tool:last-child", async () => { app.history = await invoke("remove", { at: e.at }); render(); });
   toast("Deleted", "Undo", async () => { app.history = await invoke("restore", { entry: e }); render(); });
 }
 
@@ -189,7 +203,10 @@ function dictionary() {
     form,
     ...words.map(w => row("term", w.hears.join(", ") || h("span", { className: "faint" }, "Anything close to it"), [
       h("p", { className: "text", dir: "auto" }, w.write),
-      tool("trash", `Delete ${w.write}`, () => { const before = app.settings.words; save({ words: before.filter(x => x !== w) }); toast("Deleted", "Undo", () => save({ words: before })); }),
+      tool("trash", `Delete ${w.write}`, async () => {
+        await deleting(".term .tool", () => save({ words: app.settings.words.filter(x => x.write !== w.write) }));
+        toast("Deleted", "Undo", () => save({ words: [w, ...app.settings.words.filter(x => x.write !== w.write)] }));
+      }),
     ])),
   ];
 }
@@ -208,7 +225,7 @@ const spoken = () => select("Language", app.settings.language, [["auto", "Detect
 
 const askForKey = () => h("span", { className: "hint", role: "status" }, refused ? "That one is needed for something else. Try another" : "Press the key you want");
 const cancelKey = () => button("Cancel", () => captureKey(false));
-const keyControl = () => h("div", { className: "line" }, capturing ? [askForKey(), cancelKey()] : [h("span", { className: "keys" }, caps()), button("Change", () => captureKey(true))]);
+const keyControl = () => h("div", { className: "line" }, capturing ? [askForKey(), cancelKey()] : [h("span", { className: "keys" }, caps()), Object.assign(button("Change", () => captureKey(true)), { id: "change", ariaLabel: "Change key" })]);
 
 function captureKey(on) {
   capturing = on;
@@ -229,7 +246,7 @@ function settings() {
       setting("Add a space after each dictation", "So the next one doesn’t run into it", "space"),
       line("Line breaks", "Pause, say “new line” or “new paragraph”, then carry on", null)),
     group("On screen",
-      app.canFloat && setting("Show the line while you talk", "A small strip at the top of the screen that never takes the focus", "strip"),
+      app.canFloat && setting("Show your words while you talk", "In a small strip at the top of the screen that never takes the focus", "strip"),
       line("Theme", null, h("div", { className: "pick", role: "group", ariaLabel: "Theme" }, ["System", "Light", "Dark"].map(t => h("button", { id: t, "aria-pressed": String(app.settings.theme === t.toLowerCase()), onclick: () => save({ theme: t.toLowerCase() }) }, t)))),
       setting("Start when I sign in", null, "autostart")),
     group("Privacy",
@@ -243,6 +260,7 @@ function settings() {
 }
 
 function clearAll(ev) {
+  if (ev.detail > 1) return; // a double-click is not a second thought
   if (ev.target.textContent !== "Delete all") return invoke("clear").then(() => { app.history = []; render(); });
   ev.target.textContent = "Yes, delete them";
   setTimeout(() => (ev.target.textContent = "Delete all"), 4000);
@@ -250,7 +268,7 @@ function clearAll(ev) {
 
 /* First run */
 
-const goTo = to => { step = to; heard = false; captureKey(false); invoke("check_microphone", { on: step === 0 }); $("try")?.focus(); };
+const goTo = to => { step = to; heard = false; captureKey(false); invoke("check_microphone", { on: step === 0 }); ($("try") ?? document.querySelector(".act button"))?.focus(); };
 
 function setup() {
   const p = app.problem;
@@ -300,7 +318,7 @@ function render() {
   const typed = same ? [...document.querySelectorAll("main input, main textarea")].map(el => [el.id, el.value]) : [];
   const { id: focused, selectionStart, selectionEnd } = document.activeElement;
   render.page = `${page}${step}`;
-  const nav = h("nav", drag, step === null && Object.entries(pages).map(([id, [name]]) => h("button", { id, "aria-current": page === id ? "page" : null, onclick: () => { page = id; query = ""; captureKey(false); } }, name)));
+  const nav = h("nav", drag, step === null && Object.entries(pages).map(([id, [name]]) => h("button", { id, "aria-current": page === id ? "page" : null, onclick: () => { page = id; query = ""; if ($("search")) $("search").value = ""; captureKey(false); } }, name)));
   $("app").replaceChildren(
     h("header", { className: "row", ...drag }, h("div", { className: "voice name", ...drag }, "Phonaut"), h("div", { className: "words", ...drag }, nav)),
     h("main", {}, step === null ? pages[page][1]() : setup()),

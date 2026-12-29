@@ -31,7 +31,7 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
             if args.iter().any(|a| a == "--toggle") {
                 let _ = app.state::<Arc<Shared>>().tell.send(Event::Toggle);
-            } else {
+            } else if !args.iter().any(|a| a == "--hidden") {
                 ui::open_window(app);
             }
         }))
@@ -44,13 +44,16 @@ fn main() {
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let app = app.handle();
             let (tell, inbox) = channel();
-            let store = store::Store::open(app.path().app_data_dir()?)?;
+            let folder = app.path().app_data_dir()?;
+            let first_run = !folder.join("settings.json").exists();
+            let store = store::Store::open(folder)?;
             let keys = keys::Keys::start(&store.settings().key, tell.clone());
             let models = if cfg!(debug_assertions) { concat!(env!("CARGO_MANIFEST_DIR"), "/models").into() } else { app.path().resolve("models", BaseDirectory::Resource)? };
             let engine = engine::start(models.join(engine::MODEL_FILE), tell.clone());
             let typist = typist::start(keys.clone(), tell.clone());
             let shared = Arc::new(Shared::new(store, keys, tell));
             app.manage(shared.clone());
+            ui::keep_starting(app, &shared, first_run);
             ui::make_tray(app)?;
             let conductor = Conductor::new(app.clone(), shared, engine, typist, strip::Strip::new(app));
             thread::Builder::new().name("conductor".into()).spawn(move || conductor.run(inbox))?;
