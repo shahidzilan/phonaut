@@ -12,6 +12,6 @@ For macOS 12 or newer. The Apple menu, About This Mac, shows which of the two yo
 3. Allow the microphone, and turn on Phonaut under **Accessibility** so that it can see your key and type for you.
 4. Click where you want to type, hold **Right Option**, talk and let go.
 
-After an update macOS may ask for the permissions again.
+Phonaut never goes online, so it can't update itself. **Check for updates** in Settings opens the newest version in your browser. Drag it to Applications again and replace the old one. After an update macOS may ask for the permissions again.
 
 [Back to Phonaut](../README.md)

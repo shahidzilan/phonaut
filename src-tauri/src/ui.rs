@@ -349,6 +349,7 @@ pub fn clear(shared: App) -> Result<Vec<Entry>, String> {
 #[tauri::command(async)]
 pub fn open_help(app: AppHandle, what: &str) -> Result<(), String> {
     let place = match (what, cfg!(windows)) {
+        ("updates", _) => "https://github.com/shahidzilan/phonaut/releases/latest", // in the browser, since Phonaut itself can't go online
         ("sound", true) => "ms-settings:sound",
         ("sound", false) => "x-apple.systempreferences:com.apple.preference.sound?input",
         ("microphone", true) => "ms-settings:privacy-microphone",
@@ -359,7 +360,8 @@ pub fn open_help(app: AppHandle, what: &str) -> Result<(), String> {
     open(Path::new(place))
 }
 
-/// Opens a file or a settings page the way a double-click would.
+/// Opens a file, a settings page or a website the way a double-click would. On Windows that
+/// has to go through Explorer, or `hold_back` would hold back the browser too.
 fn open(what: &Path) -> Result<(), String> {
     let opener = if cfg!(windows) {
         "explorer"

@@ -13,6 +13,7 @@ For 64-bit Intel and AMD computers with X11 or Wayland, made on Ubuntu 22.04. Th
 
 Good to know:
 
+- Phonaut never goes online, so it can't update itself. **Check for updates** in Settings opens the newest version in your browser. Install that package over the old one.
 - The package lets programs of the person who is signed in read the keyboards, because that is the only way to see the key on every desktop. If you don't want that, delete `/usr/lib/udev/rules.d/70-phonaut.rules` and bind a shortcut of your desktop to `phonaut --toggle` instead. Without the rule the text is copied and you paste it yourself.
 - On Wayland there is no strip on the screen while you talk, because programs can't place windows there.
 - If your desktop has no tray icons, like GNOME, start Phonaut again to open its window.

@@ -237,6 +237,7 @@ function settings() {
       line("Delete all dictations", app.history.length ? `${app.history.length} kept now` : "None kept", h("button", { className: "button bad", disabled: !app.history.length, onclick: clearAll }, "Delete all")),
       line("Internet", "Phonaut never connects to it. Everything runs on this computer.", null)),
     group("About",
+      line("Updates", `You have ${app.version}. This opens the newest one in your browser.`, button("Check for updates", () => invoke("open_help", { what: "updates" }))),
       line(`Phonaut ${app.version}`, `Speech model: ${app.model}`, button("Licenses", () => invoke("open_help", { what: "licenses" })))),
   ];
 }
